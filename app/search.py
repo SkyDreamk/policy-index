@@ -1,0 +1,175 @@
+"""Hybrid retrieval: vector cosine + FTS5 bigram match, merged with RRF.
+Returns original clause text only; no generation."""
+import html
+import re
+import threading
+
+import numpy as np
+
+from . import config, db
+from .embedder import EmbeddingError, get_embedder
+
+_CJK_RUN = re.compile(r"[㐀-䶿一-鿿]+")
+_WORD = re.compile(r"[A-Za-z0-9]+")
+STOP_CHARS = set("的了是在和与及或对于有为被把将其之也就都而及等")
+RRF_K = 60
+
+_cache = {"ids": None, "mat": None}
+_lock = threading.Lock()
+
+
+def invalidate() -> None:
+    with _lock:
+        _cache["ids"] = None
+        _cache["mat"] = None
+
+
+def _matrix(con):
+    with _lock:
+        if _cache["mat"] is None:
+            rows = con.execute("SELECT id, embedding FROM chunks ORDER BY id").fetchall()
+            if rows:
+                _cache["ids"] = np.array([r["id"] for r in rows], dtype=np.int64)
+                _cache["mat"] = np.vstack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
+            else:
+                _cache["ids"], _cache["mat"] = np.array([], dtype=np.int64), np.zeros((0, 1), np.float32)
+        return _cache["ids"], _cache["mat"]
+
+
+def query_terms(q: str) -> tuple[list[str], list[str]]:
+    """(cjk bigrams/unigrams, latin words)"""
+    grams = []
+    for run in _CJK_RUN.findall(q):
+        if len(run) == 1:
+            if run not in STOP_CHARS:
+                grams.append(run)
+            continue
+        for i in range(len(run) - 1):
+            g = run[i:i + 2]
+            if g[0] in STOP_CHARS or g[1] in STOP_CHARS:
+                continue
+            grams.append(g)
+    words = [w.lower() for w in _WORD.findall(q)]
+    return list(dict.fromkeys(grams)), list(dict.fromkeys(words))
+
+
+def _fts_query(grams: list[str], words: list[str]) -> str:
+    parts = ['"' + " ".join(g) + '"' for g in grams] + ['"' + w + '"' for w in words]
+    return " OR ".join(parts)
+
+
+def _fts_search(con, q: str, limit: int) -> list[int]:
+    grams, words = query_terms(q)
+    expr = _fts_query(grams, words)
+    if not expr:
+        return []
+    rows = con.execute(
+        "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+        (expr, limit)).fetchall()
+    return [r[0] for r in rows]
+
+
+def highlight(text: str, q: str, width: int = 320) -> tuple[str, bool]:
+    """HTML-escaped snippet with <mark> on matched terms. Returns (html, has_hit)."""
+    grams, words = query_terms(q)
+    mark = [False] * len(text)
+    for g in grams:
+        for m in re.finditer(re.escape(g), text):
+            for i in range(m.start(), m.end()):
+                mark[i] = True
+    low = text.lower()
+    for w in words:
+        for m in re.finditer(re.escape(w), low):
+            for i in range(m.start(), m.end()):
+                mark[i] = True
+    first = next((i for i, v in enumerate(mark) if v), None)
+    start = 0
+    if first is not None and first > width // 2:
+        start = first - width // 4
+    end = min(len(text), start + width) if len(text) > width else len(text)
+    if len(text) > width and end - start < width:
+        start = max(0, end - width)
+    out, i = [], start
+    while i < end:
+        j = i
+        while j < end and mark[j] == mark[i]:
+            j += 1
+        seg = html.escape(text[i:j])
+        out.append(f"<mark>{seg}</mark>" if mark[i] else seg)
+        i = j
+    s = "".join(out)
+    return ("…" if start > 0 else "") + s + ("…" if end < len(text) else ""), first is not None
+
+
+def search(con, q: str, top: int | None = None) -> dict:
+    top = top or config.TOP_K
+    q = q.strip()
+    warning = ""
+    if not q:
+        return {"results": [], "warning": ""}
+
+    # FTS path
+    fts_ids = _fts_search(con, q, config.CANDIDATES)
+
+    # vector path
+    cos: dict[int, float] = {}
+    vec_ids: list[int] = []
+    qv = None
+    ids, mat = _matrix(con)
+    if len(ids):
+        try:
+            qv = np.asarray(get_embedder().embed([q])[0], dtype=np.float32)
+            qv /= max(float(np.linalg.norm(qv)), 1e-9)
+            sims = mat @ qv
+            order = np.argsort(-sims)[:config.CANDIDATES]
+            for k in order:
+                cos[int(ids[k])] = float(sims[k])
+            vec_ids = [int(ids[k]) for k in order if sims[k] >= config.MIN_SIMILARITY]
+        except EmbeddingError as e:
+            warning = f"向量检索不可用，已退化为关键词检索：{e}"
+
+    score: dict[int, float] = {}
+    for rank, cid in enumerate(vec_ids):
+        score[cid] = score.get(cid, 0) + 1 / (RRF_K + rank)
+    for rank, cid in enumerate(fts_ids):
+        score[cid] = score.get(cid, 0) + 1 / (RRF_K + rank)
+    ranked = sorted(score, key=lambda c: -score[c])[:top]
+    if not ranked:
+        return {"results": [], "warning": warning}
+
+    qs = ",".join("?" * len(ranked))
+    rows = {r["id"]: r for r in con.execute(
+        f"SELECT c.*, d.title, d.doc_no, d.issuer, d.issue_date, d.source_path "
+        f"FROM chunks c JOIN documents d ON d.id=c.doc_id WHERE c.id IN ({qs})", ranked)}
+    fts_set, vec_set = set(fts_ids), set(vec_ids)
+    results = []
+    for cid in ranked:
+        r = rows[cid]
+        snip, hit = highlight(r["text"], q)
+        sim = cos.get(cid)
+        if sim is None and qv is not None:  # keyword-only hit outside vector top-N: compute directly
+            try:
+                idx = int(np.searchsorted(ids, cid))
+                sim = float(mat[idx] @ qv)
+            except Exception:  # noqa: BLE001
+                sim = None
+        results.append({
+            "chunk_id": cid, "doc_id": r["doc_id"], "title": r["title"], "doc_no": r["doc_no"],
+            "issuer": r["issuer"], "issue_date": r["issue_date"], "source_file": r["source_path"],
+            "clause_no": r["clause_no"], "heading": r["heading"], "page_no": r["page_no"],
+            "seq": r["seq"], "char_start": r["char_start"], "char_end": r["char_end"],
+            "similarity": None if sim is None else round(sim, 4),
+            "via": [n for n, s in (("语义", vec_set), ("关键词", fts_set)) if cid in s],
+            "snippet_html": snip, "text": r["text"],
+        })
+    return {"results": results, "warning": warning}
+
+
+def context(con, chunk_id: int, n: int = 2) -> list[dict]:
+    c = con.execute("SELECT doc_id, seq FROM chunks WHERE id=?", (chunk_id,)).fetchone()
+    if not c:
+        return []
+    rows = con.execute(
+        "SELECT id, seq, clause_no, heading, text, page_no, char_start, char_end FROM chunks "
+        "WHERE doc_id=? AND seq BETWEEN ? AND ? ORDER BY seq", (c["doc_id"], c["seq"] - n, c["seq"] + n)).fetchall()
+    return [{**dict(r), "current": r["id"] == chunk_id} for r in rows]

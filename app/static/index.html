@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地政策文件索引库</title>
+<style>
+:root{--bd:#d8dce3;--fg:#1f2430;--mut:#6b7280;--acc:#1d4ed8;--bg:#f6f7f9}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 -apple-system,"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--fg);background:var(--bg)}
+header{background:#fff;border-bottom:1px solid var(--bd);padding:10px 20px;display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0}nav button{border:0;background:none;font:inherit;padding:6px 12px;cursor:pointer;border-radius:6px}
+nav button.on{background:var(--acc);color:#fff}#stats{margin-left:auto;color:var(--mut);font-size:13px}
+main{max-width:980px;margin:18px auto;padding:0 16px}.tab{display:none}.tab.on{display:block}
+.card{background:#fff;border:1px solid var(--bd);border-radius:8px;padding:14px 16px;margin-bottom:12px}
+input[type=text]{padding:9px 12px;border:1px solid var(--bd);border-radius:6px;font:inherit}
+#q{width:100%}.row{display:flex;gap:8px}.row>input{flex:1}
+button.p{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:9px 18px;font:inherit;cursor:pointer}
+button.s{background:#fff;border:1px solid var(--bd);border-radius:6px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+button.d{color:#b91c1c}
+mark{background:#fde68a;padding:0 1px}.meta{color:var(--mut);font-size:13px}.meta b{color:var(--fg);font-weight:600}
+.snip{margin:8px 0;white-space:pre-wrap}.tag{display:inline-block;font-size:12px;background:#eef2ff;color:var(--acc);border-radius:4px;padding:0 6px;margin-right:4px}
+.ctx{border-left:3px solid var(--bd);padding:4px 10px;margin:6px 0;white-space:pre-wrap;font-size:14px;color:#374151}.ctx.cur{border-color:var(--acc);background:#f5f8ff}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
+.warn{background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:8px 12px;margin-bottom:10px}
+.bar{height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--acc)}
+label{font-size:14px}.ok{color:#15803d}.bad{color:#b91c1c}.dup{color:#b45309}
+.edit input{width:100%}
+</style></head><body>
+<header><h1>本地政策文件索引库</h1>
+<nav><button data-t="search" class="on">搜索</button><button data-t="import">导入</button><button data-t="docs">文档管理</button></nav>
+<div id="stats"></div></header>
+<main>
+<div id="warnbox"></div>
+<section class="tab on" id="search">
+ <div class="card"><div class="row"><input id="q" type="text" placeholder="输入自然语言问题或关键词，例如：林地征占用审批条件" autofocus><button class="p" id="go">搜索</button></div></div>
+ <div id="results"></div>
+</section>
+<section class="tab" id="import">
+ <div class="card"><h3 style="margin-top:0">上传文件</h3>
+  <input type="file" id="files" multiple accept=".pdf,.docx,.txt,.md"> 
+  <label><input type="checkbox" id="ow1"> 重新导入（覆盖已存在的相同文件）</label>
+  <p><button class="p" id="up">开始导入</button></p></div>
+ <div class="card"><h3 style="margin-top:0">从文件夹批量导入</h3>
+  <div class="row"><input type="text" id="folder" placeholder="本机文件夹绝对路径，如 /home/hatch/policies"><button class="p" id="fdgo">导入文件夹</button></div>
+  <label><input type="checkbox" id="rec" checked> 包含子文件夹</label>
+  <label style="margin-left:14px"><input type="checkbox" id="ow2"> 重新导入（覆盖）</label></div>
+ <div id="job"></div>
+</section>
+<section class="tab" id="docs"><div class="card"><table id="doctbl"></table></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api=async(u,o)=>{const r=await fetch(u,o);if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}throw new Error(m)}return r.json()};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+ document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.id===b.dataset.t));if(b.dataset.t==='docs')loadDocs()});
+async function stats(){const s=await api('/api/stats');$('#stats').textContent=`文件 ${s.documents} 个 · 条款块 ${s.chunks} 个`}
+async function health(){try{const h=await api('/api/health');$('#warnbox').innerHTML=h.embedding_ok?'':`<div class="warn">语义检索/导入不可用：${esc(h.message)}</div>`}catch{}}
+// search
+async function doSearch(){const q=$('#q').value.trim();if(!q)return;$('#results').innerHTML='<div class="card">检索中…</div>';
+ try{const r=await api('/api/search?q='+encodeURIComponent(q));let h=r.warning?`<div class="warn">${esc(r.warning)}</div>`:'';
+ if(!r.results.length)h+='<div class="card">没有找到相关条款。</div>';
+ r.results.forEach((x,i)=>{const pos=[x.page_no?`第 ${x.page_no} 页`:'',`第 ${x.seq+1} 块`,`字符 ${x.char_start}–${x.char_end}`].filter(Boolean).join(' · ');
+ h+=`<div class="card" id="r${x.chunk_id}"><div><b>${i+1}. ${esc(x.title)}</b> ${x.via.map(v=>`<span class="tag">${v}</span>`).join('')}</div>
+ <div class="meta">文号：<b>${esc(x.doc_no||'—')}</b> · 条款：<b>${esc(x.clause_no||'—')}</b>${x.heading?' ('+esc(x.heading)+')':''} · 发文单位：${esc(x.issuer||'—')} · 发文日期：${esc(x.issue_date||'—')} · 相似度：${x.similarity==null?'—':x.similarity.toFixed(3)}</div>
+ <div class="meta">来源文件：${esc(x.source_file)} · 原文位置：${pos}</div>
+ <div class="snip">${x.snippet_html}</div>
+ <button class="s" onclick="ctx(${x.chunk_id},this)">展开上下文</button> <a class="meta" href="/api/documents/${x.doc_id}/file">下载原文件</a><div class="cx"></div></div>`});
+ $('#results').innerHTML=h}catch(e){$('#results').innerHTML=`<div class="warn">${esc(e.message)}</div>`}}
+async function ctx(id,btn){const box=btn.parentElement.querySelector('.cx');if(box.innerHTML){box.innerHTML='';btn.textContent='展开上下文';return}
+ const rows=await api(`/api/chunks/${id}/context?n=2`);box.innerHTML=rows.map(c=>`<div class="ctx ${c.current?'cur':''}"><div class="meta">${esc(c.clause_no||'—')}${c.page_no?' · 第 '+c.page_no+' 页':''}</div>${esc(c.text)}</div>`).join('');btn.textContent='收起上下文'}
+$('#go').onclick=doSearch;$('#q').onkeydown=e=>{if(e.key==='Enter')doSearch()};
+// import
+let timer;function poll(id){clearInterval(timer);const tick=async()=>{const j=await api('/api/jobs/'+id);
+ const pct=j.total?Math.round(100*j.done/j.total):0;
+ let h=`<div class="card"><b>导入进度：${j.done}/${j.total}</b> (${j.status==='done'?'已完成':'进行中'})<div class="bar"><i style="width:${pct}%"></i></div><table>`;
+ j.files.forEach(f=>{const cls=f.status==='failed'?'bad':f.status==='duplicate'?'dup':f.status==='processing'?'':'ok';
+  const lab={imported:'成功',reimported:'已重新导入',duplicate:'重复，已跳过',failed:'失败',processing:'处理中：'+f.stage}[f.status];
+  h+=`<tr><td>${esc(f.name)}</td><td class="${cls}">${lab}</td><td>${esc(f.message)}</td></tr>`});
+ h+='</table>';if(j.summary)h+=`<p><b>成功 ${j.summary.files_ok} 个文件，共 ${j.summary.chunks} 个条款块</b>；重复 ${j.summary.duplicates}；失败 ${j.summary.failed}</p>`;
+ $('#job').innerHTML=h+'</div>';stats();if(j.status==='done'){clearInterval(timer);loadDocs()}};tick();timer=setInterval(tick,800)}
+$('#up').onclick=async()=>{const fl=$('#files').files;if(!fl.length)return alert('请先选择文件');const fd=new FormData();for(const f of fl)fd.append('files',f);fd.append('overwrite',$('#ow1').checked);
+ try{const r=await api('/api/import',{method:'POST',body:fd});poll(r.job_id)}catch(e){alert(e.message)}};
+$('#fdgo').onclick=async()=>{try{const r=await api('/api/import-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:$('#folder').value.trim(),recursive:$('#rec').checked,overwrite:$('#ow2').checked})});poll(r.job_id)}catch(e){alert(e.message)}};
+// docs
+async function loadDocs(){const ds=await api('/api/documents');$('#doctbl').innerHTML='<tr><th>标题</th><th>文号</th><th>发文单位</th><th>发文日期</th><th>导入时间</th><th>条款块</th><th></th></tr>'+
+ (ds.length?ds.map(d=>`<tr id="d${d.id}"><td>${esc(d.title)}</td><td>${esc(d.doc_no)}</td><td>${esc(d.issuer)}</td><td>${esc(d.issue_date)}</td><td>${esc(d.imported_at)}</td><td>${d.chunk_count}</td>
+ <td><button class="s" onclick='editDoc(${JSON.stringify(d).replace(/'/g,"&#39;")})'>编辑元数据</button> <button class="s d" onclick="delDoc(${d.id},'${esc(d.title).replace(/'/g,"")}')">删除</button></td></tr>`).join(''):'<tr><td colspan=7>暂无文件</td></tr>');stats()}
+function editDoc(d){const tr=$('#d'+d.id);tr.className='edit';tr.innerHTML=`<td><input id="e_t" value="${esc(d.title)}"></td><td><input id="e_n" value="${esc(d.doc_no)}"></td><td><input id="e_i" value="${esc(d.issuer)}"></td><td><input id="e_d" value="${esc(d.issue_date)}" placeholder="YYYY-MM-DD"></td><td colspan=2></td><td><button class="s" id="e_s">保存</button> <button class="s" onclick="loadDocs()">取消</button></td>`;
+ $('#e_s').onclick=async()=>{try{await api('/api/documents/'+d.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('#e_t').value,doc_no:$('#e_n').value,issuer:$('#e_i').value,issue_date:$('#e_d').value})});loadDocs()}catch(e){alert(e.message)}}}
+async function delDoc(id,t){if(!confirm(`删除《${t}》及其全部条款块和向量？`))return;await api('/api/documents/'+id,{method:'DELETE'});loadDocs()}
+stats();health();
+</script></body></html>
