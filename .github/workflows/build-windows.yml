@@ -1,0 +1,35 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Build exe
+        run: python -m PyInstaller --noconfirm --clean policy-index.spec
+      - name: Smoke test (server starts, no window)
+        shell: pwsh
+        run: |
+          $env:POLICY_INDEX_NO_WINDOW = "1"
+          $env:POLICY_INDEX_DATA = "$env:RUNNER_TEMP\pi-data"
+          $p = Start-Process dist\policy-index.exe -PassThru -Wait -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          Get-Content out.txt, err.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if (-not (Select-String -Path out.txt -Pattern "READY")) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: policy-index-windows
+          path: dist/policy-index.exe
+          if-no-files-found: error
