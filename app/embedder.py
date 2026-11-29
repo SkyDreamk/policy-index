@@ -7,7 +7,7 @@ import json
 import urllib.error
 import urllib.request
 
-from . import config
+from . import config, db
 
 # Never route local embedding calls through any HTTP proxy.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -74,10 +74,21 @@ class OllamaEmbedder:
 _embedder = None
 
 
+def effective_model() -> str:
+    """Embedding model in force: page setting > POLICY_INDEX_EMBED_MODEL > code default."""
+    return db.get_setting("embed_model") or config.EMBED_MODEL
+
+
+def reset_embedder() -> None:
+    """Drop the singleton; the next get_embedder() is built from the current setting."""
+    global _embedder
+    _embedder = None
+
+
 def get_embedder():
     global _embedder
     if _embedder is None:
         if config.EMBED_PROVIDER != "ollama":
             raise EmbeddingError(f"不支持的 embedding 提供方: {config.EMBED_PROVIDER}")
-        _embedder = OllamaEmbedder(config.OLLAMA_URL, config.EMBED_MODEL, config.EMBED_BATCH)
+        _embedder = OllamaEmbedder(config.OLLAMA_URL, effective_model(), config.EMBED_BATCH)
     return _embedder

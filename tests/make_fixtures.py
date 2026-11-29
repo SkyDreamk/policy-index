@@ -1,4 +1,5 @@
-"""Generate 3 synthetic test documents (PDF, DOCX, TXT). Content is invented for testing only."""
+"""Generate 6 synthetic test documents, one per type (law, policy, measure, notice, interp, table).
+Content is invented for testing only."""
 import sys
 from pathlib import Path
 
@@ -54,4 +55,47 @@ d.save(out / "湿地保护通知.docx")
 第三条 发生生产安全事故后，事故现场有关人员应当立即向本单位负责人报告，单位负责人接到报告后一小时内报告县级以上安全生产监督管理部门。
 2021年9月1日
 """, encoding="utf-8")
+# 4) TXT: 法条法规 (law) — includes one over-long article to exercise continuation pieces
+long_art = "第十八条 " + "".join(
+    f"（{n}）经营者应当建立木材运输台账，如实记录采伐许可证编号、树种、数量、运输车辆与去向，台账保存期限不少于三年，并接受林业主管部门的随时查验。"
+    for n in "一二三四五六七八九十甲乙丙丁戊己庚辛") + "违反本条规定的，由县级以上林业主管部门责令改正，并处罚款。"
+(out / "森林保护法.txt").write_text(f"""测试省森林保护法（测试样例）
+测试省人民代表大会常务委员会公告第3号
+第一章 总则
+第一条 为了保护森林资源，维护生态安全，根据有关法律，制定本法。
+第二条 在本省行政区域内从事森林保护、培育、利用活动，适用本法。
+第二章 森林保护
+第十五条 禁止在自然保护区核心区内砍伐林木、开垦、采石、采砂和从事其他破坏森林资源的活动。
+第十六条 森林防火实行各级人民政府行政首长负责制，每年十一月一日至次年四月三十日为本省森林防火戒严期。
+第十七条 任何单位和个人发现森林火情，应当立即向当地人民政府或者森林防火指挥机构报告。
+{long_art}
+2020年5月1日
+""", encoding="utf-8")
+
+# 5) TXT: 司法解释 (interp) — cut by article; one article is over-long
+long_ans = "".join(f"（{n}）人民法院审理林地权属纠纷案件，应当审查当事人提交的林权证、承包合同和权属证明，必要时可以委托林业主管部门出具书面意见，书面意见应当在十个工作日内送达。" for n in "一二三四五六七八九十甲乙丙丁")
+(out / "林地纠纷司法解释.txt").write_text(f"""最高人民法院关于审理林地纠纷案件适用法律若干问题的解释（测试样例）
+法释〔2020〕5号
+第一条 本解释所称林地纠纷，是指当事人因林地承包、流转、占用和补偿发生的民事争议。
+第二条 临时占用林地未经批准的，人民法院应当认定占用行为无效，并判令占用人限期恢复林业生产条件。
+第三条 占用人逾期未恢复植被的，人民法院可以委托林业主管部门代为恢复，费用由占用人承担。
+第四条 {long_ans}
+2020年8月1日
+""", encoding="utf-8")
+
+# 6) DOCX with a real table: 表格 (table) — rows are 项目 + 收费标准 + 单位 + 备注
+d = docx.Document()
+d.add_paragraph("测试省林业行政事业性收费项目及标准表（测试样例）")
+rows = [("项目名称", "收费标准", "计量单位", "备注"),
+        ("林木种子生产经营许可证工本费", "10元", "每证", "含副本"),
+        ("育苗许可证工本费", "20元", "每证", "遗失补办减半"),
+        ("林木采伐许可证工本费", "5元", "每证", "免收首次申领费用"),
+        ("森林植被恢复费（乔木林地）", "12元/平方米", "平方米", "按批准占用面积一次性缴纳"),
+        ("森林植被恢复费（灌木林地）", "6元/平方米", "平方米", "按批准占用面积一次性缴纳"),
+        ("野生动物驯养繁殖许可证工本费", "50元", "每证", "")]
+tb = d.add_table(rows=len(rows), cols=4)
+for i, r in enumerate(rows):
+    for j, v in enumerate(r):
+        tb.cell(i, j).text = v
+d.save(out / "林业收费标准表.docx")
 print("fixtures in", out)

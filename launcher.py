@@ -54,7 +54,7 @@ def wait_healthy(server: "uvicorn.Server | None", seconds: float = WAIT_SECONDS)
 def open_window() -> None:
     try:
         import webview  # pywebview
-        webview.create_window("本地政策文件索引库", URL, width=1200, height=820)
+        webview.create_window("政策文件索引库", URL, width=1200, height=820)
         webview.start()          # blocks until the window is closed
         return
     except Exception as e:      # missing module or no webview runtime

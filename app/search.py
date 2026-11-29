@@ -7,6 +7,7 @@ import threading
 import numpy as np
 
 from . import config, db
+from .doctype import TYPE_LABELS
 from .embedder import EmbeddingError, get_embedder
 
 _CJK_RUN = re.compile(r"[㐀-䶿一-鿿]+")
@@ -14,7 +15,7 @@ _WORD = re.compile(r"[A-Za-z0-9]+")
 STOP_CHARS = set("的了是在和与及或对于有为被把将其之也就都而及等")
 RRF_K = 60
 
-_cache = {"ids": None, "mat": None}
+_cache = {"ids": None, "mat": None, "types": None}
 _lock = threading.Lock()
 
 
@@ -22,18 +23,21 @@ def invalidate() -> None:
     with _lock:
         _cache["ids"] = None
         _cache["mat"] = None
+        _cache["types"] = None
 
 
 def _matrix(con):
     with _lock:
         if _cache["mat"] is None:
-            rows = con.execute("SELECT id, embedding FROM chunks ORDER BY id").fetchall()
+            rows = con.execute("SELECT id, embedding, doc_type FROM chunks ORDER BY id").fetchall()
             if rows:
                 _cache["ids"] = np.array([r["id"] for r in rows], dtype=np.int64)
+                _cache["types"] = np.array([r["doc_type"] for r in rows])
                 _cache["mat"] = np.vstack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
             else:
                 _cache["ids"], _cache["mat"] = np.array([], dtype=np.int64), np.zeros((0, 1), np.float32)
-        return _cache["ids"], _cache["mat"]
+                _cache["types"] = np.array([])
+        return _cache["ids"], _cache["mat"], _cache["types"]
 
 
 def query_terms(q: str) -> tuple[list[str], list[str]]:
@@ -58,14 +62,20 @@ def _fts_query(grams: list[str], words: list[str]) -> str:
     return " OR ".join(parts)
 
 
-def _fts_search(con, q: str, limit: int) -> list[int]:
+def _fts_search(con, q: str, limit: int, doc_type: "str | None" = None) -> list[int]:
     grams, words = query_terms(q)
     expr = _fts_query(grams, words)
     if not expr:
         return []
-    rows = con.execute(
-        "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
-        (expr, limit)).fetchall()
+    if doc_type:
+        rows = con.execute(
+            "SELECT chunks_fts.rowid FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid "
+            "WHERE chunks_fts MATCH ? AND c.doc_type=? ORDER BY bm25(chunks_fts) LIMIT ?",
+            (expr, doc_type, limit)).fetchall()
+    else:
+        rows = con.execute(
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+            (expr, limit)).fetchall()
     return [r[0] for r in rows]
 
 
@@ -101,7 +111,7 @@ def highlight(text: str, q: str, width: int = 320) -> tuple[str, bool]:
     return ("…" if start > 0 else "") + s + ("…" if end < len(text) else ""), first is not None
 
 
-def search(con, q: str, top: int | None = None) -> dict:
+def search(con, q: str, top: int | None = None, doc_type: "str | None" = None) -> dict:
     top = top or config.TOP_K
     q = q.strip()
     warning = ""
@@ -109,19 +119,21 @@ def search(con, q: str, top: int | None = None) -> dict:
         return {"results": [], "warning": ""}
 
     # FTS path
-    fts_ids = _fts_search(con, q, config.CANDIDATES)
+    fts_ids = _fts_search(con, q, config.CANDIDATES, doc_type)
 
     # vector path
     cos: dict[int, float] = {}
     vec_ids: list[int] = []
     qv = None
-    ids, mat = _matrix(con)
+    ids, mat, types = _matrix(con)
     if len(ids):
         try:
             qv = np.asarray(get_embedder().embed([q])[0], dtype=np.float32)
             qv /= max(float(np.linalg.norm(qv)), 1e-9)
             sims = mat @ qv
-            order = np.argsort(-sims)[:config.CANDIDATES]
+            if doc_type:  # type filter: other types can never enter the candidate list
+                sims = np.where(types == doc_type, sims, -2.0)
+            order = [k for k in np.argsort(-sims)[:config.CANDIDATES] if sims[k] > -1.5]
             for k in order:
                 cos[int(ids[k])] = float(sims[k])
             vec_ids = [int(ids[k]) for k in order if sims[k] >= config.MIN_SIMILARITY]
@@ -156,6 +168,8 @@ def search(con, q: str, top: int | None = None) -> dict:
         results.append({
             "chunk_id": cid, "doc_id": r["doc_id"], "title": r["title"], "doc_no": r["doc_no"],
             "issuer": r["issuer"], "issue_date": r["issue_date"], "source_file": r["source_path"],
+            "doc_type": r["doc_type"], "doc_type_label": TYPE_LABELS.get(r["doc_type"], r["doc_type"]),
+            "meta": r["meta"], "score": score[cid],
             "clause_no": r["clause_no"], "heading": r["heading"], "page_no": r["page_no"],
             "seq": r["seq"], "char_start": r["char_start"], "char_end": r["char_end"],
             "similarity": None if sim is None else round(sim, 4),
@@ -170,6 +184,6 @@ def context(con, chunk_id: int, n: int = 2) -> list[dict]:
     if not c:
         return []
     rows = con.execute(
-        "SELECT id, seq, clause_no, heading, text, page_no, char_start, char_end FROM chunks "
+        "SELECT id, seq, clause_no, heading, text, page_no, char_start, char_end, doc_type FROM chunks "
         "WHERE doc_id=? AND seq BETWEEN ? AND ? ORDER BY seq", (c["doc_id"], c["seq"] - n, c["seq"] + n)).fetchall()
     return [{**dict(r), "current": r["id"] == chunk_id} for r in rows]

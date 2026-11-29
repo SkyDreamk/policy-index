@@ -23,6 +23,26 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 EMBED_MODEL = os.environ.get("POLICY_INDEX_EMBED_MODEL", "bge-m3")
 EMBED_BATCH = int(os.environ.get("POLICY_INDEX_EMBED_BATCH", "16"))
 
+# AI Q&A: local Ollama only. Preferred model first (Qwen uncensored/abliterated); if it is not
+# pulled, the DeepSeek fallback is used. Both run on the same local Ollama server; no cloud call.
+QA_MODEL = os.environ.get("POLICY_INDEX_QA_MODEL", "")  # empty = first available of QA_MODEL_CANDIDATES
+QA_MODEL_CANDIDATES = [
+    "huihui_ai/qwen2.5-abliterate:3b",   # Qwen, abliterated (uncensored)
+    "huihui_ai/qwen2.5-abliterate:7b",
+    "deepseek-r1:1.5b",                  # fallback: DeepSeek, local
+    "deepseek-r1:7b",
+]
+QA_TOP_CHUNKS = int(os.environ.get("POLICY_INDEX_QA_TOP_CHUNKS", "6"))
+QA_TIMEOUT = int(os.environ.get("POLICY_INDEX_QA_TIMEOUT", "600"))
+
+# One-click database download (setup page). The address comes only from configuration, never from the browser.
+POLICY_INDEX_DB_URL = os.environ.get(
+    "POLICY_INDEX_DB_URL", "https://github.com/SkyDreamk/policy-index/releases/latest/download/index.sqlite3")
+POLICY_INDEX_DB_SHA_URL = os.environ.get("POLICY_INDEX_DB_SHA_URL", POLICY_INDEX_DB_URL + ".sha256")
+MIN_FREE_BYTES = 8 * 1024 ** 3
+PULL_WHITELIST = ["bge-m3", "qwen3-embedding:0.6b", *QA_MODEL_CANDIDATES]
+OPTIONAL_EMBED_MODEL = "qwen3-embedding:0.6b"
+
 # Chunking
 MAX_CHUNK_CHARS = int(os.environ.get("POLICY_INDEX_MAX_CHUNK_CHARS", "900"))
 CHUNK_OVERLAP = int(os.environ.get("POLICY_INDEX_CHUNK_OVERLAP", "60"))

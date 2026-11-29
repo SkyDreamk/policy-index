@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>本地政策文件索引库</title>
+<title>政策文件索引库</title>
 <style>
 :root{--bd:#d8dce3;--fg:#1f2430;--mut:#6b7280;--acc:#1d4ed8;--bg:#f6f7f9}
 *{box-sizing:border-box}body{margin:0;font:15px/1.6 -apple-system,"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--fg);background:var(--bg)}
@@ -19,18 +19,40 @@ mark{background:#fde68a;padding:0 1px}.meta{color:var(--mut);font-size:13px}.met
 .snip{margin:8px 0;white-space:pre-wrap}.tag{display:inline-block;font-size:12px;background:#eef2ff;color:var(--acc);border-radius:4px;padding:0 6px;margin-right:4px}
 .ctx{border-left:3px solid var(--bd);padding:4px 10px;margin:6px 0;white-space:pre-wrap;font-size:14px;color:#374151}.ctx.cur{border-color:var(--acc);background:#f5f8ff}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
+.tbw{overflow-x:auto;margin:6px 0}table.pt{width:auto;min-width:100%;border:1px solid var(--bd)}table.pt th{background:#f3f4f6;font-weight:600;border:1px solid var(--bd);white-space:nowrap}table.pt td{border:1px solid var(--bd)}table.pt tr.hl td{background:#fffbeb}table.pt tr.hl td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
+.vp{border:1px solid var(--acc);border-radius:6px;margin-top:8px;padding:8px 12px;background:#fcfdff}.vp .vh{display:flex;justify-content:space-between;align-items:center}.vp .vt{cursor:pointer}b.vt:hover{text-decoration:underline;color:var(--acc)}
 .warn{background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:8px 12px;margin-bottom:10px}
 .bar{height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--acc)}
 label{font-size:14px}.ok{color:#15803d}.bad{color:#b91c1c}.dup{color:#b45309}
+#envbox .er{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--bd)}#envbox .er .dt{flex:1;color:var(--mut);font-size:13px}
+#envbox .dot{font-size:14px}.dot.ok{color:#15803d}.dot.fail{color:#b91c1c}.dot.optional{color:#9ca3af}.dot.wr{color:#d97706}
+#envbox .banner{margin:6px 0;font-size:14px}#envbox .banner.good{background:#dcfce7;color:#15803d;border-radius:6px;padding:4px 10px}
 .edit input{width:100%}
+select{padding:8px 8px;border:1px solid var(--bd);border-radius:6px;font:inherit;background:#fff}
+button.a{background:#047857;color:#fff;border:0;border-radius:6px;padding:9px 18px;font:inherit;cursor:pointer}
+.tag.t{background:#ecfdf5;color:#047857}.ans li{margin:8px 0}.ans a{color:var(--acc);cursor:pointer;text-decoration:underline}
+.quote{color:var(--mut);font-size:13px;border-left:3px solid var(--bd);padding-left:8px;margin-top:2px}
+.ms{display:flex;gap:16px;flex-wrap:wrap;align-items:center}.ms select{max-width:300px}#mstat{margin-top:6px}
+button:disabled,input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
+.src.hit{outline:2px solid #f59e0b}.nf{font-weight:600;color:#b45309}
 </style></head><body>
-<header><h1>本地政策文件索引库</h1>
-<nav><button data-t="search" class="on">搜索</button><button data-t="import">导入</button><button data-t="docs">文档管理</button></nav>
+<header><h1>政策文件索引库</h1>
+<nav><button data-t="search" class="on">搜索</button><button data-t="import">导入</button><button data-t="docs">文档管理</button><button data-t="setup">设置</button></nav>
 <div id="stats"></div></header>
 <main>
 <div id="warnbox"></div>
+<section class="tab" id="setup">
+<div class="card" id="msbox"><div class="ms"><b>模型设置</b>
+ <label>问答模型 <select id="qasel"></select></label>
+ <label>向量模型 <select id="embsel"></select></label></div>
+ <div class="meta" id="mstat"></div></div>
+<div class="card" id="envbox"><div class="ms"><b>环境检查</b> <button class="s" id="envre">重新检测</button></div>
+ <div class="banner" id="envban"></div><div id="envrows"></div><div class="meta" id="envjob"></div></div>
+</section>
 <section class="tab on" id="search">
- <div class="card"><div class="row"><input id="q" type="text" placeholder="输入自然语言问题或关键词，例如：林地征占用审批条件" autofocus><button class="p" id="go">搜索</button></div></div>
+ <div class="card"><div class="row"><input id="q" type="text" placeholder="输入自然语言问题或关键词，例如：林地征占用审批条件" autofocus>
+  <select id="tsel"><option value="all">全部类型</option></select>
+  <button class="p" id="go">搜索</button><button class="a" id="ask">AI 问答</button></div></div>
  <div id="results"></div>
 </section>
 <section class="tab" id="import">
@@ -51,22 +73,59 @@ const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>
 const api=async(u,o)=>{const r=await fetch(u,o);if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}throw new Error(m)}return r.json()};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.id===b.dataset.t));if(b.dataset.t==='docs')loadDocs()});
+let TYPES=[];async function loadTypes(){TYPES=await api('/api/doc-types');$('#tsel').innerHTML='<option value="all">全部</option>'+TYPES.map(t=>`<option value="${t.value}">${t.label}</option>`).join('')}
 async function stats(){const s=await api('/api/stats');$('#stats').textContent=`文件 ${s.documents} 个 · 条款块 ${s.chunks} 个`}
-async function health(){try{const h=await api('/api/health');$('#warnbox').innerHTML=h.embedding_ok?'':`<div class="warn">语义检索/导入不可用：${esc(h.message)}</div>`}catch{}}
+async function health(){try{const h=await api('/api/health');$('#warnbox').innerHTML=(h.embedding_ok?'':`<div class="warn">语义检索/导入不可用：${esc(h.message)}</div>`)+(h.qa&&!h.qa.ok?`<div class="warn">AI 问答不可用：${esc(h.qa.message)}</div>`:'')}catch{}}
+
+// table rendering: chunk text is 字段名：值；字段名：值 (see chunker._chunk_table)
+function parseRow(t){const f=[];String(t??'').split('；').forEach(seg=>{const i=seg.indexOf('：');if(i>0)f.push([seg.slice(0,i),seg.slice(i+1)]);else if(f.length)f[f.length-1][1]+='；'+seg;else f.push(['',seg])});return f}
+function tableHtml(rows){// rows: [{text, hl, key}] ; adjacent chunks with the same key are one row split by length
+ const m=[];rows.forEach(r=>{const last=m[m.length-1];if(last&&r.key&&last.key===r.key){last.f.push(...parseRow(r.text));last.hl=last.hl||r.hl}else m.push({key:r.key,f:parseRow(r.text),hl:r.hl})});
+ const cols=[];m.forEach(r=>r.f.forEach(([k])=>{if(!cols.includes(k))cols.push(k)}));
+ return '<div class="tbw"><table class="pt"><thead><tr>'+cols.map(c=>`<th>${esc(c)}</th>`).join('')+'</tr></thead><tbody>'+m.map(r=>{const d={};r.f.forEach(([k,v])=>{d[k]=d[k]?d[k]+'；'+v:v});return `<tr class="${r.hl?'hl':''}">`+cols.map(c=>`<td>${esc(d[c]??'')}</td>`).join('')+'</tr>'}).join('')+'</tbody></table></div>'}
+// context rows -> html; the run of consecutive table rows around the current chunk becomes one table
+function ctxHtml(rows){let h='',i=0;const isT=c=>c.doc_type==='table';
+ while(i<rows.length){const c=rows[i];if(isT(c)){let j=i;while(j<rows.length&&isT(rows[j]))j++;
+  h+=`<div class="ctx ${rows.slice(i,j).some(x=>x.current)?'cur':''}" style="white-space:normal">${tableHtml(rows.slice(i,j).map(x=>({text:x.text,hl:x.current,key:x.clause_no})))}</div>`;i=j}
+  else{h+=`<div class="ctx ${c.current?'cur':''}"><div class="meta">${esc(c.clause_no||'—')}${c.page_no?' · 第 '+c.page_no+' 页':''}</div>${esc(c.text)}</div>`;i++}}
+ return h}
+// view full text panel (in-page, no navigation: pywebview-safe)
+async function viewFull(id,el){const card=el.closest('.card'),box=card.querySelector('.vw'),btn=card.querySelector('.vbtn');
+ if(box.innerHTML){box.innerHTML='';btn.textContent='查看全文';return}
+ try{const [c,rows]=await Promise.all([api(`/api/chunks/${id}`),api(`/api/chunks/${id}/context?n=2`)]);
+  const body=c.doc_type==='table'?tableHtml([{text:c.text,hl:true,key:c.clause_no}]):`<div class="ctx cur">${esc(c.text)}</div>`;
+  box.innerHTML=`<div class="vp"><div class="vh"><b>${esc(c.title)} <span class="tag t">${esc(c.doc_type_label)}</span> <span class="meta">${esc(c.clause_no||'')}</span></b><button class="s" onclick="viewFull(${id},this)">关闭</button></div><div class="meta" style="margin-top:6px">本块全文</div>${body}<div class="meta">前后文（当前块高亮）</div>${ctxHtml(rows)}</div>`;btn.textContent='收起全文'}
+ catch(e){box.innerHTML=`<div class="warn">${esc(e.message)}</div>`}}
+// download original file via fetch+blob (plain <a href> does not download inside pywebview)
+async function dlFile(id,name,btn){const old=btn.textContent;btn.textContent='下载中…';
+ try{const r=await fetch(`/api/documents/${id}/file`);if(!r.ok){let m='原文件不存在';try{m=(await r.json()).detail||m}catch{}throw new Error(m)}
+  let fn=name?name.split(/[\\/]/).pop():'document-'+id;const cd=r.headers.get('Content-Disposition')||'';
+  const m5=/filename\*=UTF-8''([^;]+)/i.exec(cd),m2=/filename="?([^";]+)"?/i.exec(cd);try{if(m5)fn=decodeURIComponent(m5[1]);else if(m2)fn=m2[1]}catch{}
+  const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=fn;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000)}
+ catch(e){alert('下载失败：'+e.message)}finally{btn.textContent=old}}
 // search
 async function doSearch(){const q=$('#q').value.trim();if(!q)return;$('#results').innerHTML='<div class="card">检索中…</div>';
- try{const r=await api('/api/search?q='+encodeURIComponent(q));let h=r.warning?`<div class="warn">${esc(r.warning)}</div>`:'';
+ try{const r=await api('/api/search?q='+encodeURIComponent(q)+'&doc_type='+$('#tsel').value);let h=r.warning?`<div class="warn">${esc(r.warning)}</div>`:'';
  if(!r.results.length)h+='<div class="card">没有找到相关条款。</div>';
  r.results.forEach((x,i)=>{const pos=[x.page_no?`第 ${x.page_no} 页`:'',`第 ${x.seq+1} 块`,`字符 ${x.char_start}–${x.char_end}`].filter(Boolean).join(' · ');
- h+=`<div class="card" id="r${x.chunk_id}"><div><b>${i+1}. ${esc(x.title)}</b> ${x.via.map(v=>`<span class="tag">${v}</span>`).join('')}</div>
+ h+=`<div class="card" id="r${x.chunk_id}"><div><b class="vt" onclick="viewFull(${x.chunk_id},this)">${i+1}. ${esc(x.title)}</b> <span class="tag t">${esc(x.doc_type_label)}</span> ${x.via.map(v=>`<span class="tag">${v}</span>`).join('')}</div>
  <div class="meta">文号：<b>${esc(x.doc_no||'—')}</b> · 条款：<b>${esc(x.clause_no||'—')}</b>${x.heading?' ('+esc(x.heading)+')':''} · 发文单位：${esc(x.issuer||'—')} · 发文日期：${esc(x.issue_date||'—')} · 相似度：${x.similarity==null?'—':x.similarity.toFixed(3)}</div>
  <div class="meta">来源文件：${esc(x.source_file)} · 原文位置：${pos}</div>
- <div class="snip">${x.snippet_html}</div>
- <button class="s" onclick="ctx(${x.chunk_id},this)">展开上下文</button> <a class="meta" href="/api/documents/${x.doc_id}/file">下载原文件</a><div class="cx"></div></div>`});
+ ${x.doc_type==='table'?tableHtml([{text:x.text,hl:true,key:x.clause_no}]):`<div class="snip">${x.snippet_html}</div>`}
+ <button class="s vbtn" onclick="viewFull(${x.chunk_id},this)">查看全文</button> <button class="s" onclick="ctx(${x.chunk_id},this)">展开上下文</button> <button class="s" onclick="dlFile(${x.doc_id},this.dataset.n,this)" data-n="${esc(x.source_file)}">下载原文件</button><div class="cx"></div><div class="vw"></div></div>`});
  $('#results').innerHTML=h}catch(e){$('#results').innerHTML=`<div class="warn">${esc(e.message)}</div>`}}
 async function ctx(id,btn){const box=btn.parentElement.querySelector('.cx');if(box.innerHTML){box.innerHTML='';btn.textContent='展开上下文';return}
- const rows=await api(`/api/chunks/${id}/context?n=2`);box.innerHTML=rows.map(c=>`<div class="ctx ${c.current?'cur':''}"><div class="meta">${esc(c.clause_no||'—')}${c.page_no?' · 第 '+c.page_no+' 页':''}</div>${esc(c.text)}</div>`).join('');btn.textContent='收起上下文'}
-$('#go').onclick=doSearch;$('#q').onkeydown=e=>{if(e.key==='Enter')doSearch()};
+ const rows=await api(`/api/chunks/${id}/context?n=2`);box.innerHTML=ctxHtml(rows);btn.textContent='收起上下文'}
+async function doAsk(){const q=$('#q').value.trim();if(!q)return;$('#results').innerHTML='<div class="card">本地模型生成中（仅依据召回的政策块，可能需要几十秒）…</div>';
+ try{const r=await api('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,doc_type:$('#tsel').value==='all'?null:$('#tsel').value})});
+ let h=`<div class="card ans"><b>AI 问答</b> <span class="meta">模型：${esc(r.model)}（本机 Ollama）</span>`;
+ if(r.found){h+='<ol>'+r.items.map(x=>`<li>根据《${esc(x.title)}》<a onclick="jump(${x.chunk_id})">${esc(x.clause)}</a>：${esc(x.conclusion)}</li>`).join('')+'</ol>'}
+ else h+=`<p class="nf">${esc(r.answer)}</p>`;
+ h+='</div>';
+ if(r.sources.length){h+='<div class="meta" style="margin:6px 2px">召回的政策块（回答的唯一依据）：</div>'+r.sources.map(x=>`<div class="card src" id="src${x.chunk_id}"><div><b>[${x.no}] ${esc(x.title)}</b> <span class="tag t">${esc(x.doc_type_label)}</span> <span class="meta">${esc(x.clause)}</span></div>${x.doc_type==='table'?tableHtml([{text:x.text,hl:true,key:x.clause}]):`<div class="snip">${esc(x.text)}</div>`}</div>`).join('')}
+ $('#results').innerHTML=h}catch(e){$('#results').innerHTML=`<div class="warn">${esc(e.message)}</div>`}}
+function jump(id){const el=document.getElementById('src'+id);if(!el)return;document.querySelectorAll('.src.hit').forEach(x=>x.classList.remove('hit'));el.classList.add('hit');el.scrollIntoView({behavior:'smooth',block:'center'})}
+$('#ask').onclick=doAsk;$('#go').onclick=doSearch;$('#q').onkeydown=e=>{if(e.key==='Enter')doSearch()};
 // import
 let timer;function poll(id){clearInterval(timer);const tick=async()=>{const j=await api('/api/jobs/'+id);
  const pct=j.total?Math.round(100*j.done/j.total):0;
@@ -74,17 +133,54 @@ let timer;function poll(id){clearInterval(timer);const tick=async()=>{const j=aw
  j.files.forEach(f=>{const cls=f.status==='failed'?'bad':f.status==='duplicate'?'dup':f.status==='processing'?'':'ok';
   const lab={imported:'成功',reimported:'已重新导入',duplicate:'重复，已跳过',failed:'失败',processing:'处理中：'+f.stage}[f.status];
   h+=`<tr><td>${esc(f.name)}</td><td class="${cls}">${lab}</td><td>${esc(f.message)}</td></tr>`});
- h+='</table>';if(j.summary)h+=`<p><b>成功 ${j.summary.files_ok} 个文件，共 ${j.summary.chunks} 个条款块</b>；重复 ${j.summary.duplicates}；失败 ${j.summary.failed}</p>`;
+ h+='</table>';if(j.summary){h+=`<p><b>成功 ${j.summary.files_ok} 个文件，共 ${j.summary.chunks} 个块</b>；重复 ${j.summary.duplicates}；替换旧版 ${j.summary.replaced||0}；失败 ${j.summary.failed}</p>`;
+  const bt=Object.values(j.summary.by_type||{});if(bt.length)h+='<p>各类型：'+bt.map(b=>`${esc(b.label)} ${b.files} 个文件 / ${b.chunks} 块`).join('；')+'</p>'}
  $('#job').innerHTML=h+'</div>';stats();if(j.status==='done'){clearInterval(timer);loadDocs()}};tick();timer=setInterval(tick,800)}
 $('#up').onclick=async()=>{const fl=$('#files').files;if(!fl.length)return alert('请先选择文件');const fd=new FormData();for(const f of fl)fd.append('files',f);fd.append('overwrite',$('#ow1').checked);
  try{const r=await api('/api/import',{method:'POST',body:fd});poll(r.job_id)}catch(e){alert(e.message)}};
 $('#fdgo').onclick=async()=>{try{const r=await api('/api/import-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:$('#folder').value.trim(),recursive:$('#rec').checked,overwrite:$('#ow2').checked})});poll(r.job_id)}catch(e){alert(e.message)}};
 // docs
-async function loadDocs(){const ds=await api('/api/documents');$('#doctbl').innerHTML='<tr><th>标题</th><th>文号</th><th>发文单位</th><th>发文日期</th><th>导入时间</th><th>条款块</th><th></th></tr>'+
- (ds.length?ds.map(d=>`<tr id="d${d.id}"><td>${esc(d.title)}</td><td>${esc(d.doc_no)}</td><td>${esc(d.issuer)}</td><td>${esc(d.issue_date)}</td><td>${esc(d.imported_at)}</td><td>${d.chunk_count}</td>
- <td><button class="s" onclick='editDoc(${JSON.stringify(d).replace(/'/g,"&#39;")})'>编辑元数据</button> <button class="s d" onclick="delDoc(${d.id},'${esc(d.title).replace(/'/g,"")}')">删除</button></td></tr>`).join(''):'<tr><td colspan=7>暂无文件</td></tr>');stats()}
-function editDoc(d){const tr=$('#d'+d.id);tr.className='edit';tr.innerHTML=`<td><input id="e_t" value="${esc(d.title)}"></td><td><input id="e_n" value="${esc(d.doc_no)}"></td><td><input id="e_i" value="${esc(d.issuer)}"></td><td><input id="e_d" value="${esc(d.issue_date)}" placeholder="YYYY-MM-DD"></td><td colspan=2></td><td><button class="s" id="e_s">保存</button> <button class="s" onclick="loadDocs()">取消</button></td>`;
+async function loadDocs(){const ds=await api('/api/documents');$('#doctbl').innerHTML='<tr><th>标题</th><th>文号</th><th>发文单位</th><th>发文日期</th><th>导入时间</th><th>类型</th><th>块</th><th></th></tr>'+
+ (ds.length?ds.map(d=>`<tr id="d${d.id}"><td>${esc(d.title)}</td><td>${esc(d.doc_no)}</td><td>${esc(d.issuer)}</td><td>${esc(d.issue_date)}</td><td>${esc(d.imported_at)}</td><td><span class="tag t">${esc(d.doc_type_label)}</span></td><td>${d.chunk_count}</td>
+ <td><button class="s" onclick='editDoc(${JSON.stringify(d).replace(/'/g,"&#39;")})'>编辑元数据</button> <button class="s" onclick="rechunk(${d.id},'${esc(d.title).replace(/'/g,"")}')">重新切分</button> <button class="s d" onclick="delDoc(${d.id},'${esc(d.title).replace(/'/g,"")}')">删除</button></td></tr>`).join(''):'<tr><td colspan=8>暂无文件</td></tr>');stats()}
+function editDoc(d){const tr=$('#d'+d.id);tr.className='edit';tr.innerHTML=`<td><input id="e_t" value="${esc(d.title)}"></td><td><input id="e_n" value="${esc(d.doc_no)}"></td><td><input id="e_i" value="${esc(d.issuer)}"></td><td><input id="e_d" value="${esc(d.issue_date)}" placeholder="YYYY-MM-DD"></td><td colspan=3></td><td><button class="s" id="e_s">保存</button> <button class="s" onclick="loadDocs()">取消</button></td>`;
  $('#e_s').onclick=async()=>{try{await api('/api/documents/'+d.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('#e_t').value,doc_no:$('#e_n').value,issuer:$('#e_i').value,issue_date:$('#e_d').value})});loadDocs()}catch(e){alert(e.message)}}}
+async function rechunk(id,t){const opts=TYPES.map(x=>x.value+' '+x.label).join(' / ');const v=prompt(`重新切分《${t}》并重新向量化。\n留空=按内容自动判断类型；或输入类型：\n${opts}`,'');if(v===null)return;
+ try{const r=await api(`/api/documents/${id}/rechunk`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({doc_type:v.trim().split(' ')[0]||null})});alert(r.message)}catch(e){alert(e.message)}loadDocs()}
 async function delDoc(id,t){if(!confirm(`删除《${t}》及其全部条款块和向量？`))return;await api('/api/documents/'+id,{method:'DELETE'});loadDocs()}
-stats();health();
+// model settings
+let MS=null,rebTimer;
+function lock(on){['#q','#go','#ask','#tsel'].forEach(k=>$(k).disabled=on);if(on)$('#results').innerHTML='<div class="warn">正在重建索引，请稍候…搜索与问答暂时不可用</div>'}
+function fill(sel,names,cur){const l=names.slice();if(cur&&!l.includes(cur))l.unshift(cur);sel.innerHTML=l.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('')}
+function mstat(s,extra){const q=s.qa&&s.qa.ok?`问答就绪`:`问答不可用：${esc((s.qa&&s.qa.message)||'')}`;
+ $('#mstat').innerHTML=`当前生效：问答模型 <b>${esc(s.qa_model||'—')}</b>（${esc(s.qa_model_source)}） · 向量模型 <b>${esc(s.embed_model)}</b>（${esc(s.embed_model_source)}） · ${q}${extra?' · '+extra:''}`}
+async function loadModels(){try{const [m,s]=await Promise.all([api('/api/models'),api('/api/settings/models')]);MS=s;
+ fill($('#qasel'),m.models,m.qa_model);fill($('#embsel'),m.models,m.embed_model);mstat(s,m.message?esc(m.message):'');
+ if(s.rebuilding&&s.reindex_job_id)watchReindex(s.reindex_job_id)}catch(e){$('#mstat').textContent='模型信息读取失败：'+e.message}}
+function watchReindex(id){lock(true);clearInterval(rebTimer);const tick=async()=>{try{const j=await api('/api/jobs/'+id);
+ const pct=j.total?Math.round(100*j.done/j.total):0;
+ $('#mstat').innerHTML=`<b>正在重建索引</b>：${j.done}/${j.total} 个块<div class="bar"><i style="width:${pct}%"></i></div>`;
+ if(j.status==='done'){clearInterval(rebTimer);lock(false);$('#results').innerHTML='';await loadModels();stats();health();
+  if(j.summary&&!j.summary.ok)alert(j.summary.message);else if(j.summary)$('#mstat').innerHTML+=` · ${esc(j.summary.message)}`}}catch(e){}};tick();rebTimer=setInterval(tick,800)}
+$('#qasel').onchange=async()=>{try{const r=await api('/api/settings/models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({qa_model:$('#qasel').value})});MS=r.settings;mstat(r.settings,'问答模型已保存，立即生效');health()}catch(e){alert(e.message);loadModels()}};
+$('#embsel').onchange=async()=>{const v=$('#embsel').value;
+ if(!confirm(`将向量模型切换为 ${v}。\n\n将对全部已导入文件重新向量化（直接用库里已存的 chunk 文本重算，不用重新上传文件），期间搜索与问答暂停，导入暂不可用。\n\n确定切换？`)){loadModels();return}
+ try{const r=await api('/api/settings/models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({embed_model:v})});
+  if(r.job_id)watchReindex(r.job_id);else{MS=r.settings;mstat(r.settings,'向量模型未变化')}}catch(e){alert(e.message);loadModels()}};
+// env check
+async function loadEnv(){try{const r=await api('/api/setup/status');
+ $('#envban').className='banner'+(r.overall==='ok'?' good':'');$('#envban').innerHTML=r.overall==='ok'?'全部正常':`<span class="bad">${r.issues} 项需要处理</span>`;
+ $('#envrows').innerHTML=r.checks.map((c,i)=>{const a=c.action,lab=a?(a.kind==='download-db'?'下载数据库':a.kind==='pull-model'?'拉取模型':'下载 Ollama'):'';
+  return `<div class="er"><span class="dot ${c.status==='warn'?'wr':c.status}">●</span><span>${esc(c.name)}</span><span class="dt">${esc(c.detail)}</span>${a?`<button class="s" data-i="${i}">${lab}</button>`:''}</div>`}).join('');
+ document.querySelectorAll('#envrows button').forEach(b=>b.onclick=()=>envAct(r.checks[+b.dataset.i].action))}catch(e){$('#envban').innerHTML=`<span class="bad">环境检查失败：${esc(e.message)}</span>`}}
+async function envAct(a){if(a.kind==='open-url'){window.open(a.url,'_blank','noopener');return}
+ try{if(a.kind==='download-db'){if(!confirm('将替换当前数据库（旧库备份为 index.sqlite3.bak），确定下载吗？'))return;
+   watchSetup((await api('/api/setup/download-db',{method:'POST'})).job_id)}
+  else watchSetup((await api('/api/setup/pull-model',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:a.model})})).job_id)}catch(e){alert(e.message)}}
+let setupTimer;function watchSetup(id){clearInterval(setupTimer);document.querySelectorAll('#envrows button').forEach(b=>b.disabled=true);
+ const tick=async()=>{try{const j=await api('/api/jobs/'+id),f=j.files[0]||{};
+  $('#envjob').innerHTML=`${esc(f.name||'')}：${esc(j.status==='done'?f.message:f.stage)}`;
+  if(j.status==='done'){clearInterval(setupTimer);if(f.status==='failed')alert(f.message);loadEnv();stats();health();loadModels()}}catch(e){clearInterval(setupTimer)}};tick();setupTimer=setInterval(tick,800)}
+$('#envre').onclick=loadEnv;
+loadTypes();stats();health();loadModels();loadEnv();
 </script></body></html>
