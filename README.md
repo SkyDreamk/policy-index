@@ -155,4 +155,4 @@ build.bat
 
 **Ollama 必须单独安装并运行**（不打进包里）：先在 Windows 装 Ollama（https://ollama.com/download）并启动，再执行 `ollama pull bge-m3`，然后才打开 exe。Ollama 未运行时页面顶部会提示，搜索退化为关键词，导入会报错。
 
-**数据库下载**：环境检查区的“下载数据库”默认从 `https://github.com/SkyDreamk/policy-index/releases/latest/download/index.sqlite3` 下载，并先取同目录 `index.sqlite3.sha256`，边下边算 sha256，不一致则拒绝、旧库不动；取不到 `.sha256` 时退化为只核对 Content-Length。发布 release 时请同时上传库文件和 `.sha256`（`sha256sum index.sqlite3 > index.sqlite3.sha256`）。
+**数据库下载**：环境检查区的“下载数据库”默认从 `https://github.com/SkyDreamk/policy-index/releases/latest/download/index.sqlite3` 下载，并先取同目录 `index.sqlite3.sha256`，边下边算 sha256，不一致则拒绝、旧库不动；取不到 `.sha256` 时退化为只核对 Content-Length。**分片**：库文件 273MB 超过单文件上传上限，release 里改传分片 `index.sqlite3.part1`、`part2`…（每片 90MB），程序按顺序下载各片拼成整库再校验；没有分片的 release 自动走回单文件。发布 release 时请同时上传各分片和 `.sha256`（`split -b 90000000 -d -a 1 --numeric-suffixes=1 index.sqlite3 index.sqlite3.part`；`sha256sum index.sqlite3 > index.sqlite3.sha256`）。

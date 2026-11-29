@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 import threading
+import urllib.error
 import urllib.request
 import uuid
 
@@ -138,14 +139,11 @@ def _run_download(job: dict, entry: dict) -> None:
             _state["job"] = None
 
 
-def _download(job: dict, entry: dict, tmp) -> None:
-    config.ensure_dirs()
-    entry["stage"] = "获取校验文件"
-    want = _sha_from_url(config.POLICY_INDEX_DB_SHA_URL)
-    h, got, warn = hashlib.sha256(), 0, ""
-    entry["stage"] = "下载中"
-    with urllib.request.urlopen(config.POLICY_INDEX_DB_URL, timeout=60) as r, open(tmp, "wb") as f:
+def _fetch_into(url: str, h, f, entry: dict, label: str) -> "tuple[int, int]":
+    """Stream one URL into open file f, updating hash h. Returns (bytes, Content-Length)."""
+    with urllib.request.urlopen(url, timeout=60) as r:
         length = int(r.headers.get("Content-Length") or 0)
+        got = 0
         while True:
             b = r.read(1 << 20)
             if not b:
@@ -153,13 +151,45 @@ def _download(job: dict, entry: dict, tmp) -> None:
             f.write(b)
             h.update(b)
             got += len(b)
-            entry["stage"] = f"下载中 {got * 100 // length}%" if length else f"下载中 {got >> 20} MB"
+            entry["stage"] = (f"下载中 {label} {got * 100 // length}%" if length
+                              else f"下载中 {label} {got >> 20} MB")
+        return got, length
+
+
+def _download(job: dict, entry: dict, tmp) -> None:
+    config.ensure_dirs()
+    entry["stage"] = "获取校验文件"
+    want = _sha_from_url(config.POLICY_INDEX_DB_SHA_URL)
+    h, got, warn = hashlib.sha256(), 0, ""
+    entry["stage"] = "下载中"
+    base = config.POLICY_INDEX_DB_URL
+    total_len = 0
+    with open(tmp, "wb") as f:
+        # Multi-part release: index.sqlite3.part1, .part2, ... until a part 404s.
+        # The 273 MB database exceeds single-file upload limits, so the release
+        # publishes it in ~90 MB parts; a release without parts falls back to
+        # the single whole file.
+        part = 1
+        while True:
+            try:
+                g, ln = _fetch_into(f"{base}.part{part}", h, f, entry, f"分片 {part}")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                if part == 1:
+                    g, ln = _fetch_into(base, h, f, entry, "文件")
+                    got += g
+                    total_len = ln
+                break
+            got += g
+            total_len += ln
+            part += 1
     if want:
         if h.hexdigest() != want:
             raise RuntimeError("sha256 校验不一致，已拒绝该文件")
-    elif length:
-        if got != length:
-            raise RuntimeError(f"文件大小与 Content-Length 不符（{got}/{length}）")
+    elif total_len:
+        if got != total_len:
+            raise RuntimeError(f"文件大小与 Content-Length 不符（{got}/{total_len}）")
         warn = "（未取到 .sha256，仅核对了文件大小）"
     else:
         warn = "（未取到 .sha256 且无文件长度，未做完整性校验）"

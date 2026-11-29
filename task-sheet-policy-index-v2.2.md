@@ -21,6 +21,7 @@
    - 接口 POST /api/setup/download-db → {job_id, total: 1}；复用 importer.JOBS 与 _pool，GET /api/jobs/{jid} 轮询不变。
    - 地址只认配置：config.POLICY_INDEX_DB_URL，默认 https://github.com/SkyDreamk/policy-index/releases/latest/download/index.sqlite3；不接受前端传任意 URL。
    - 校验文件：POLICY_INDEX_DB_SHA_URL，默认同目录 index.sqlite3.sha256；先下载 .sha256（纯文本，第一字段为 hex），再流式下载 DB 到 DATA_DIR/tmp/index.sqlite3.download，边下边算 sha256；下完比对：不一致 → job 失败，删除临时文件，旧库不动；.sha256 取不到时退化为只比 Content-Length（取不到长度则只记 warn，不阻塞）。
+   - **分片下载（2026-11-28 v2.0.1 补丁）**：库文件 273MB，浏览器文件传入有大小上限（96MB 能传、273MB 被拒），无法直接上传整库到 release。改成分片：release 传 `index.sqlite3.part1`、`part2`…（每片 90MB，`split -b 90000000`），下载时先试 `.part1`，有则按顺序续下各片、遇到 404 即止，拼成整库再做 sha256 校验；`.part1` 就 404 的 release 自动走回单文件整库下载（向后兼容）。
    - 替换：校验通过后，若旧库存在，先把它移到 index.sqlite3.bak（覆盖已有的 .bak）；再把临时文件原子移到 DB_PATH。db.connect() 每次调用新建连接，替换后无需重开连接、无需重启应用。
    - 互斥：重建索引进行中时后端 _no_rebuild(409) 拒绝；已有 setup job 在跑时再调返回 409。
    - job 的 files[0]：{name: "index.sqlite3", status: imported|failed, message, chunks: 导入后块数，stage}；summary：{ok, documents, chunks, replaced_old: true|false}。完成后前端刷新 stats/health/loadModels。
