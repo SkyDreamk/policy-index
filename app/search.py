@@ -15,6 +15,11 @@ _WORD = re.compile(r"[A-Za-z0-9]+")
 STOP_CHARS = set("的了是在和与及或对于有为被把将其之也就都而及等")
 RRF_K = 60
 
+NATIONAL_WORDS = ("全国", "国务院", "中央", "国家", "最高人民")
+PROVINCE_WORDS = ("省", "自治区", "兵团")
+CITY_WORDS = ("市", "州")
+COUNTY_WORDS = ("县", "区", "旗", "盟")
+
 _cache = {"ids": None, "mat": None, "types": None}
 _lock = threading.Lock()
 
@@ -38,6 +43,24 @@ def _matrix(con):
                 _cache["ids"], _cache["mat"] = np.array([], dtype=np.int64), np.zeros((0, 1), np.float32)
                 _cache["types"] = np.array([])
         return _cache["ids"], _cache["mat"], _cache["types"]
+
+
+def issuer_tier(issuer: str) -> int:
+    """0 = national, 1 = province, 2 = city, 3 = county. Empty issuer counts as county; an issuer
+    that looks like none of them (e.g. 住房和城乡建设部) is a national ministry. Check order matters:
+    national words first (国家市场监督管理总局 has 市), then province (自治区 has 区), city, county."""
+    issuer = (issuer or "").strip()
+    if not issuer:
+        return 3
+    if any(w in issuer for w in NATIONAL_WORDS):
+        return 0
+    if any(w in issuer for w in PROVINCE_WORDS):
+        return 1
+    if any(w in issuer for w in CITY_WORDS):
+        return 2
+    if any(w in issuer for w in COUNTY_WORDS):
+        return 3
+    return 0
 
 
 def query_terms(q: str) -> tuple[list[str], list[str]]:
@@ -145,9 +168,15 @@ def search(con, q: str, top: int | None = None, doc_type: "str | None" = None) -
         score[cid] = score.get(cid, 0) + 1 / (RRF_K + rank)
     for rank, cid in enumerate(fts_ids):
         score[cid] = score.get(cid, 0) + 1 / (RRF_K + rank)
-    ranked = sorted(score, key=lambda c: -score[c])[:top]
-    if not ranked:
+    if not score:
         return {"results": [], "warning": warning}
+    # national > province > city > county: order ALL candidates by (tier, score), only then cut to the top N
+    cand = list(score)
+    issuers = {r["id"]: r["issuer"] for r in con.execute(
+        "SELECT c.id, d.issuer FROM chunks c JOIN documents d ON d.id=c.doc_id "
+        f"WHERE c.id IN ({','.join('?' * len(cand))})", cand)}
+    tier = {c: issuer_tier(issuers.get(c, "")) for c in cand}
+    ranked = sorted(cand, key=lambda c: (tier[c], -score[c]))[:top]
 
     qs = ",".join("?" * len(ranked))
     rows = {r["id"]: r for r in con.execute(
@@ -187,3 +216,19 @@ def context(con, chunk_id: int, n: int = 2) -> list[dict]:
         "SELECT id, seq, clause_no, heading, text, page_no, char_start, char_end, doc_type FROM chunks "
         "WHERE doc_id=? AND seq BETWEEN ? AND ? ORDER BY seq", (c["doc_id"], c["seq"] - n, c["seq"] + n)).fetchall()
     return [{**dict(r), "current": r["id"] == chunk_id} for r in rows]
+
+
+def full_document(con, chunk_id: int) -> "dict | None":
+    """Every chunk of the document that holds chunk_id, seq ascending, the given one flagged."""
+    d = con.execute(
+        "SELECT d.id, d.title, d.doc_no, d.issuer, d.issue_date, d.source_path, d.doc_type "
+        "FROM chunks c JOIN documents d ON d.id=c.doc_id WHERE c.id=?", (chunk_id,)).fetchone()
+    if not d:
+        return None
+    rows = con.execute(
+        "SELECT id, seq, clause_no, heading, text, page_no, char_start, char_end, doc_type, meta FROM chunks "
+        "WHERE doc_id=? ORDER BY seq", (d["id"],)).fetchall()
+    return {"doc_id": d["id"], "title": d["title"], "doc_no": d["doc_no"], "issuer": d["issuer"],
+            "issue_date": d["issue_date"], "source_file": d["source_path"], "doc_type": d["doc_type"],
+            "doc_type_label": TYPE_LABELS.get(d["doc_type"], d["doc_type"]),
+            "chunks": [{**dict(r), "current": r["id"] == chunk_id} for r in rows]}

@@ -92,9 +92,10 @@ function ctxHtml(rows){let h='',i=0;const isT=c=>c.doc_type==='table';
 // view full text panel (in-page, no navigation: pywebview-safe)
 async function viewFull(id,el){const card=el.closest('.card'),box=card.querySelector('.vw'),btn=card.querySelector('.vbtn');
  if(box.innerHTML){box.innerHTML='';btn.textContent='查看全文';return}
- try{const [c,rows]=await Promise.all([api(`/api/chunks/${id}`),api(`/api/chunks/${id}/context?n=2`)]);
-  const body=c.doc_type==='table'?tableHtml([{text:c.text,hl:true,key:c.clause_no}]):`<div class="ctx cur">${esc(c.text)}</div>`;
-  box.innerHTML=`<div class="vp"><div class="vh"><b>${esc(c.title)} <span class="tag t">${esc(c.doc_type_label)}</span> <span class="meta">${esc(c.clause_no||'')}</span></b><button class="s" onclick="viewFull(${id},this)">关闭</button></div><div class="meta" style="margin-top:6px">本块全文</div>${body}<div class="meta">前后文（当前块高亮）</div>${ctxHtml(rows)}</div>`;btn.textContent='收起全文'}
+ try{const d=await api(`/api/chunks/${id}/document`);
+  const info=[d.doc_no,d.issuer,d.issue_date].filter(Boolean).map(esc).join(' · ');
+  box.innerHTML=`<div class="vp"><div class="vh"><b>${esc(d.title)} <span class="tag t">${esc(d.doc_type_label)}</span></b><button class="s" onclick="viewFull(${id},this)">关闭</button></div>${info?`<div class="meta" style="margin-top:6px">${info}</div>`:''}<div class="meta">全文共 ${d.chunks.length} 块（当前块高亮）</div>${ctxHtml(d.chunks)}</div>`;btn.textContent='收起全文';
+  const cur=box.querySelector('.cur');if(cur)cur.scrollIntoView({block:'center'})}
  catch(e){box.innerHTML=`<div class="warn">${esc(e.message)}</div>`}}
 // download original file via fetch+blob (plain <a href> does not download inside pywebview)
 async function dlFile(id,name,btn){const old=btn.textContent;btn.textContent='下载中…';

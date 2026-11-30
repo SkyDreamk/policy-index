@@ -15,12 +15,70 @@ def _clean(s: str) -> str:
     return re.sub(r"[ \t]+", " ", s).strip()
 
 
+def _row_text(cells: list[str]) -> str:
+    """One table row as a pipe line. A row whose cells are all the same (a title spanning the whole
+    width) is not a row of fields: it comes out as a plain line."""
+    if cells and len(set(cells)) == 1:
+        return cells[0]
+    return " | ".join(cells)
+
+
+def _pdf_table_rows(tab) -> list[str]:
+    """Rows of a PyMuPDF table as pipe lines. A cell covered by a merge repeats the text of the merged
+    cell in every column/row it spans, so each line is as wide as the table (same as the DOCX output)."""
+    data = tab.extract()
+    rows = tab.rows
+    full = next((r for r in rows if all(c is not None for c in r.cells)), None)
+    cols = [(c[0], c[2]) for c in full.cells] if full is not None else []
+    boxes = [(c, data[i][j]) for i, r in enumerate(rows) for j, c in enumerate(r.cells) if c is not None]
+    out = []
+    for i, row in enumerate(data):
+        cells = []
+        for j, v in enumerate(row):
+            if v is None and j < len(cols):
+                cx, cy = (cols[j][0] + cols[j][1]) / 2, (rows[i].bbox[1] + rows[i].bbox[3]) / 2
+                v = next((t for b, t in boxes if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]), "")
+            cells.append(_clean((v or "").replace("\n", " ")))
+        if sum(1 for c in cells if c) == 0:
+            continue
+        out.append(_row_text(cells))
+    return out
+
+
+def _pdf_page(page) -> list[str]:
+    """Text lines of a page in reading order, with ruled tables pulled out as pipe rows."""
+    import pymupdf
+    tables = []
+    for tab in page.find_tables().tables:
+        if tab.row_count >= 2 and tab.col_count >= 2:
+            tables.append((pymupdf.Rect(tab.bbox), _pdf_table_rows(tab)))
+    out: list[str] = []
+    pending = sorted(tables, key=lambda t: t[0].y0)
+
+    def flush(upto: "float | None"):
+        while pending and (upto is None or pending[0][0].y0 <= upto):
+            out.extend(pending.pop(0)[1])
+
+    for blk in page.get_text("dict")["blocks"]:
+        if blk.get("type") != 0:
+            continue
+        for ln in blk["lines"]:
+            x0, y0, x1, y1 = ln["bbox"]
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            if any(r.x0 - 1 <= cx <= r.x1 + 1 and r.y0 - 1 <= cy <= r.y1 + 1 for r, _ in tables):
+                continue  # this line is a table cell, it comes out with its table
+            flush(cy)
+            out.append("".join(sp["text"] for sp in ln["spans"]))
+    flush(None)
+    return out
+
+
 def _pdf(path: Path) -> list[Line]:
     import pymupdf
     lines: list[Line] = []
     with pymupdf.open(path) as doc:
         for i, page in enumerate(doc, start=1):
-            for raw in page.get_text("text").split("\n"):
+            for raw in _pdf_page(page):
                 t = _clean(raw)
                 if not t or re.fullmatch(r"[-—– ]*\d+[-—– ]*", t):  # bare page numbers
                     continue
@@ -42,13 +100,10 @@ def _docx(path: Path) -> list[Line]:
                 lines.append((t, None))
         elif tag == "tbl":
             for row in Table(child, d).rows:
-                cells = []
-                for c in row.cells:
-                    ct = _clean(c.text)
-                    if ct and ct not in cells:
-                        cells.append(ct)
-                if cells:
-                    lines.append((" | ".join(cells), None))
+                # row.cells repeats a merged cell in every grid column it covers
+                cells = [_clean(c.text.replace("\n", " ")) for c in row.cells]
+                if any(cells):
+                    lines.append((_row_text(cells), None))
     return lines
 
 

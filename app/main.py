@@ -331,4 +331,16 @@ def chunk_context(chunk_id: int, n: int = 2):
         con.close()
 
 
+@app.get("/api/chunks/{chunk_id}/document")
+def chunk_document(chunk_id: int):
+    con = db.connect()
+    try:
+        r = search.full_document(con, chunk_id)
+        if r is None:
+            raise HTTPException(404, "块不存在")
+        return r
+    finally:
+        con.close()
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
